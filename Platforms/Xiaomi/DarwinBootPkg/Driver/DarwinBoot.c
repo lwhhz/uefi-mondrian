@@ -309,6 +309,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
 }
 
 STATIC UINTN mAudioDmaOffset = MAX_UINTN;
+STATIC UINTN mRootPoliciesOffset = MAX_UINTN;
 #define PONG_RAM_MAX 64
 #define PONG_RAM_WIRE_SIZE (32 + PONG_RAM_MAX * 16)
 STATIC UINTN mRamWireOffset = MAX_UINTN, mRamAllowedOffset = MAX_UINTN, mRamAllowedCount;
@@ -325,6 +326,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   UINTN  Path;
   UINTN  Candidate;
   UINTN  TrustCandidate;
+  UINTN  RootPolicyCandidate;
   UINTN  MemoryCandidate;
   UINTN  AudioCandidate, RamCandidate, AllowedCandidate, AllowedCount;
   CONST UINT8 *Name;
@@ -334,6 +336,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   NameLength = 0;
   Candidate = MAX_UINTN;
   TrustCandidate = MAX_UINTN;
+  RootPolicyCandidate = MAX_UINTN;
   MemoryCandidate = MAX_UINTN;
   AudioCandidate = MAX_UINTN;
   RamCandidate = AllowedCandidate = MAX_UINTN; AllowedCount = 0;
@@ -379,6 +382,10 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
       if ((TrustCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
       TrustCandidate = *Offset;
     }
+    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "RootPolicies") == 0) {
+      if ((RootPolicyCandidate != MAX_UINTN) || (Length != 16)) { return FALSE; }
+      RootPolicyCandidate = *Offset;
+    }
     if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "darwinboot-memory-size") == 0) {
       if ((MemoryCandidate != MAX_UINTN) || (Length != 8)) { return FALSE; }
       MemoryCandidate = *Offset;
@@ -398,6 +405,10 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
   if ((Path == 2) && (TrustCandidate != MAX_UINTN)) {
     if (*TrustCacheOffset != MAX_UINTN) { return FALSE; }
     *TrustCacheOffset = TrustCandidate;
+  }
+  if ((Path == 2) && (RootPolicyCandidate != MAX_UINTN)) {
+    if (mRootPoliciesOffset != MAX_UINTN) { return FALSE; }
+    mRootPoliciesOffset = RootPolicyCandidate;
   }
   if (AudioCandidate != MAX_UINTN) {
     if ((Path != 1) || (mAudioDmaOffset != MAX_UINTN)) { return FALSE; }
@@ -921,9 +932,11 @@ Boot (
   VOID                            *Image;
   VOID                            *Tree;
   VOID                            *TrustCaches;
+  VOID                            *RootPolicies;
   UINTN                           ImageSize;
   UINTN                           TreeSize;
   UINTN                           TrustCacheSize;
+  UINTN                           RootPoliciesSize;
   CHAR16                          *TreePath;
   UINTN                           Length;
   UINTN                           Index;
@@ -943,6 +956,7 @@ Boot (
   BOOLEAN                         KeepPacked;
   UINTN                           TrustCacheOffset;
   UINT64                          TrustCacheAddress;
+  UINT64                          RootPoliciesAddress;
   UINT64                          TrampolineAddress;
   UINTN                           TrampolineBytes;
   VOID (EFIAPI *Enter)(UINT64, UINT64, UINT64, UINT64, UINT64, UINT64);
@@ -985,6 +999,9 @@ Boot (
   Image = NULL;
   Tree = NULL;
   TrustCaches = NULL;
+  TrustCacheSize = 0;
+  RootPolicies = NULL;
+  RootPoliciesSize = 0;
   TreePath = NULL;
   Map = NULL;
   Address = 0;
@@ -995,7 +1012,7 @@ Boot (
   if (EFI_ERROR (Status)) { return Status; }
   Stage = L"READ KERNEL";
   DiagDraw (Stage, 0);
-  Status = ReadFile (Root, Request->KernelPath, SIZE_128MB, &Image, &ImageSize);
+  Status = ReadFile (Root, Request->KernelPath, SIZE_256MB, &Image, &ImageSize);
   if (EFI_ERROR (Status)) { goto Fail; }
   Stage = L"PARSE KERNEL";
   Status = ParseKernel (Image, ImageSize, &Kernel);
@@ -1011,6 +1028,7 @@ Boot (
   Offset = 0;
   RamdiskOffset = MAX_UINTN;
   TrustCacheOffset = MAX_UINTN;
+  mRootPoliciesOffset = MAX_UINTN;
   mAudioDmaOffset = MAX_UINTN;
   mRamWireOffset = mRamAllowedOffset = MAX_UINTN;
   mRamAllowedCount = 0;
@@ -1054,6 +1072,24 @@ Boot (
     Status = EFI_COMPROMISED_DATA;
     goto Fail;
   }
+  CopyMem (TreePath, Request->KernelPath, Length);
+  StrCatS (TreePath, Length / sizeof (CHAR16) + 11, L".vroot");
+  Stage = L"READ VROOT";
+  Status = ReadFile (Root, TreePath, SIZE_128MB, &RootPolicies, &RootPoliciesSize);
+  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) { goto Fail; }
+  if (RootPolicies != NULL) {
+    if ((mRootPoliciesOffset == MAX_UINTN) || (U64 ((UINT8 *)Tree + mRootPoliciesOffset) != 0) ||
+        (U64 ((UINT8 *)Tree + mRootPoliciesOffset + 8) != 0) || (RootPoliciesSize < 32) ||
+        (CompareMem (RootPolicies, "VROOTB01", 8) != 0) || (U64 ((UINT8 *)RootPolicies + 8) != 1) ||
+        (U64 ((UINT8 *)RootPolicies + 16) == 0) || (U64 ((UINT8 *)RootPolicies + 16) > 16) ||
+        (U64 ((UINT8 *)RootPolicies + 24) != RootPoliciesSize)) {
+      Status = EFI_COMPROMISED_DATA;
+      goto Fail;
+    }
+  } else if (mRootPoliciesOffset != MAX_UINTN) {
+    Status = EFI_COMPROMISED_DATA;
+    goto Fail;
+  }
   Status = ReadBootVideo (Video);
   if (EFI_ERROR (Status)) { goto Fail; }
   Stage = L"PRIMARY RAM";
@@ -1077,7 +1113,8 @@ Boot (
   RamdiskAddress = ALIGN_VALUE (TreeAddress + TreeSize, EFI_PAGE_SIZE);
   RamdiskBytes = ALIGN_VALUE (KeepPacked ? Request->RamdiskSize : RamdiskExpandedSize, EFI_PAGE_SIZE);
   TrustCacheAddress = RamdiskAddress + RamdiskBytes;
-  Used = ALIGN_VALUE (TrustCacheAddress + TrustCacheSize, SIZE_16KB) - Address;
+  RootPoliciesAddress = ALIGN_VALUE (TrustCacheAddress + TrustCacheSize, EFI_PAGE_SIZE);
+  Used = ALIGN_VALUE (RootPoliciesAddress + RootPoliciesSize, SIZE_16KB) - Address;
   TrampolineAddress = Address + Used;
   TrampolineBytes = (UINTN)DarwinEnterEnd - (UINTN)DarwinEnter;
   if ((TrampolineBytes == 0) || (TrampolineBytes > EFI_PAGE_SIZE)) { Status = EFI_LOAD_ERROR; goto Fail; }
@@ -1141,6 +1178,12 @@ Boot (
     WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + TrustCacheOffset), TrustCacheAddress);
     WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + TrustCacheOffset + 8), TrustCacheSize);
     FreePool (TrustCaches); TrustCaches = NULL;
+  }
+  if (RootPolicies != NULL) {
+    CopyMem ((VOID *)(UINTN)RootPoliciesAddress, RootPolicies, RootPoliciesSize);
+    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + mRootPoliciesOffset), RootPoliciesAddress);
+    WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + mRootPoliciesOffset + 8), RootPoliciesSize);
+    FreePool (RootPolicies); RootPolicies = NULL;
   }
   FreePool (Image); Image = NULL;
   FreePool (Tree); Tree = NULL;
@@ -1262,6 +1305,7 @@ Fail:
   if (Image != NULL) { FreePool (Image); }
   if (Tree != NULL) { FreePool (Tree); }
   if (TrustCaches != NULL) { FreePool (TrustCaches); }
+  if (RootPolicies != NULL) { FreePool (RootPolicies); }
   if (TreePath != NULL) { FreePool (TreePath); }
   if (Map != NULL) { FreePool (Map); }
   for (Index = 1; Index < OwnedCount; Index++) {

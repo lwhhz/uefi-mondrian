@@ -1,10 +1,29 @@
 # uefi-mondrian
 
-## 接手 / Handoff
+## 接手 / Handoff（Redmi K60 / mondrian iOS 27）
 
-- [`HANDOFF.md`](HANDOFF.md) —— 本仓库职责与交接入口
-- [移植总方案](https://github.com/Emilelu/UniXNU-mondrian/blob/main/docs/engineering/PORTING-PLAN.md)
-- [工作流](https://github.com/Emilelu/UniXNU-mondrian/blob/main/docs/engineering/WORKFLOW.md)
+本仓库是 K60（`mondrian` / `SM8475`）iOS 27 移植的 **UEFI 固件层**，在 `Emilelu/uefi-mondrian` 基础上包含 `DarwinBoot` **256 MB 内核读取**与 **`VROOTB01` `RootPolicies` handoff** 支持（`4fed309`）。
+
+- **总入口 / 完整接手步骤**：[`lwhhz/UniXNU-mondrian`](https://github.com/lwhhz/UniXNU-mondrian)（`main` = 已验证 `nm-v29-wifi27` 基线；`feat/audio-ios27-wip` = 音频 WIP）
+- **移植总方案**：[`PORTING-PLAN.md`](https://github.com/lwhhz/UniXNU-mondrian/blob/main/docs/engineering/PORTING-PLAN.md)
+- **工作流**：[`WORKFLOW.md`](https://github.com/lwhhz/UniXNU-mondrian/blob/main/docs/engineering/WORKFLOW.md)
+- **本仓交接说明**：[`HANDOFF.md`](HANDOFF.md)
+
+| 层 | 仓库 | 用法 |
+|---|---|---|
+| 固件（本仓） | [lwhhz/uefi-mondrian](https://github.com/lwhhz/uefi-mondrian)（上游 [Emilelu/uefi-mondrian](https://github.com/Emilelu/uefi-mondrian)） | `git clone --recurse-submodules`，打包 `boot.img` 时以 `UNIXNU_UEFI=/path/to/uefi-mondrian` 传入 |
+| 设备（必选） | [lwhhz/UniXNU-mondrian](https://github.com/lwhhz/UniXNU-mondrian) | 构建入口 `bash scripts/build-ios27-linux.sh` |
+| 框架（必选） | [lwhhz/UniXNU](https://github.com/lwhhz/UniXNU)（上游 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU)） | `git clone --recurse-submodules`，以 `UNIXNU=/path/to/UniXNU` 传入 |
+| SoC（自动拉取） | [xNekom/UniXNU-sm8475-common](https://github.com/xNekom/UniXNU-sm8475-common)（备用镜像 [lwhhz/UniXNU-sm8475-common](https://github.com/lwhhz/UniXNU-sm8475-common)） | 由设备仓 `feeds.toml` 自动拉取 `20a30fd`，无需手动 clone |
+
+快速联动构建（iOS 27）：
+```bash
+git clone https://github.com/lwhhz/UniXNU-mondrian.git
+git clone --recurse-submodules https://github.com/lwhhz/UniXNU.git
+git clone --recurse-submodules https://github.com/lwhhz/uefi-mondrian.git
+UNIXNU=$PWD/UniXNU UNIXNU_UEFI=$PWD/uefi-mondrian UNIXNU_OUT=$PWD/ios27-out \
+  bash UniXNU-mondrian/scripts/build-ios27-linux.sh
+```
 
 
 Redmi K60（代号 **mondrian**，高通 **SM8475**）的 UEFI 固件，用于 UniXNU 移植。
@@ -12,9 +31,10 @@ Redmi K60（代号 **mondrian**，高通 **SM8475**）的 UEFI 固件，用于 U
 
 [English](README_EN.md)
 
-K60 移植由三个仓库组成：本仓库（UEFI 固件）、
-[UniXNU-mondrian](https://github.com/Emilelu/UniXNU-mondrian)（设备支持与移植记录）、
-[Emilelu/UniXNU](https://github.com/Emilelu/UniXNU)（核心框架与 `unixnu` CLI；官方上游 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU)）。
+K60 移植由四层仓库组成：本仓库（UEFI 固件）、
+[lwhhz/UniXNU-mondrian](https://github.com/lwhhz/UniXNU-mondrian)（设备支持与移植记录）、
+[lwhhz/UniXNU](https://github.com/lwhhz/UniXNU)（核心框架与 `unixnu` CLI；官方上游 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU)），
+以及由 `feeds.toml` 自动拉取的 SoC 仓 [xNekom/UniXNU-sm8475-common](https://github.com/xNekom/UniXNU-sm8475-common)。
 
 > 最后更新：2026-11-12。构建与烧录只走 `fastboot boot`，不写任何分区。
 
